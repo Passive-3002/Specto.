@@ -1,0 +1,267 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Specto.AI</title>
+<style>
+:root{--bg:#fff;--fg:#1a1a1a;--card:#eeeef2;--me:#4f46e5;--mefg:#fff;--bd:#d8d8de;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#15151a;--fg:#ececf1;--card:#25252d;--me:#6366f1;--bd:#34343e}}
+:root[data-theme="dark"]{--bg:#15151a;--fg:#ececf1;--card:#25252d;--me:#6366f1;--bd:#34343e}
+html{scroll-padding-top:env(safe-area-inset-top,0px)}
+html,body{height:100%;margin:0}
+body{background:var(--bg);color:var(--fg);font:16px/1.45 system-ui,sans-serif;display:flex;flex-direction:column}
+header{display:flex;justify-content:space-between;align-items:center;padding:10px 14px;border-bottom:1px solid var(--bd);font-weight:600}
+header div{display:flex;gap:6px}
+button{font:inherit;border:0;border-radius:10px;padding:8px 14px;background:var(--me);color:var(--mefg);cursor:pointer}
+.g{background:var(--card);color:var(--fg)}
+#log{flex:1;overflow-y:auto;padding:14px;display:flex;flex-direction:column;gap:8px}
+.m{max-width:80%;padding:9px 13px;border-radius:14px;white-space:pre-wrap;overflow-wrap:anywhere}
+.ai{background:var(--card);align-self:flex-start}
+.me{background:var(--me);color:var(--mefg);align-self:flex-end}
+form{display:flex;gap:8px;padding:10px 14px;border-top:1px solid var(--bd)}
+input,select{flex:1;font:inherit;padding:9px 12px;border-radius:10px;border:1px solid var(--bd);background:var(--bg);color:var(--fg)}
+small{display:block;padding:0 14px 8px;opacity:.6}
+#face{display:block;width:130px;height:auto;margin:10px auto 2px;overflow:visible;user-select:none;cursor:pointer;animation:float 3.2s ease-in-out infinite alternate;transition:filter .25s}
+#face .f{transition:transform .4s ease}
+#face .eye,#face .mouth{transform-box:fill-box;transform-origin:center;transition:transform .1s}
+#face.think .eye{transform:scaleY(.7)}
+#face.think .mouth{transform:scale(.8,.5)}
+#face.blink .eye{transform:scaleY(.08)}
+#face .eyes{transition:transform .08s}
+#face.talk{filter:drop-shadow(0 0 7px #0ea5e9)}
+#face .mouth{transition:transform .1s,opacity .12s}
+#face .open{opacity:0;transition:opacity .1s}
+@keyframes float{to{transform:translateY(-4px)}}
+@media (prefers-reduced-motion:reduce){#face{animation:none}}
+.art{background:#fff;border-radius:10px;padding:6px;margin-top:6px;max-width:320px}
+#panel{position:fixed;inset:0;background:rgba(0,0,0,.45);display:flex;justify-content:flex-end;z-index:5}
+#panel[hidden]{display:none}
+.box{width:min(330px,100%);background:var(--bg);color:var(--fg);padding:16px;padding-top:calc(16px + env(safe-area-inset-top,0px));overflow-y:auto;display:flex;flex-direction:column;gap:8px}
+.box h3{margin:0}.box label{font-weight:600;margin-top:8px}.box p{margin:0;opacity:.7;font-size:14px}
+.ci{background:var(--card);color:var(--fg);text-align:left;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ci.on{outline:2px solid var(--me)}
+</style>
+</head>
+<body>
+<header><span> Specto</span><div><button id="mute" class="g" type="button">🔊</button><button id="gear" class="g" type="button">⚙️ Settings</button></div></header>
+<svg id="face" viewBox="320 80 420 470" aria-hidden="true" fill="none" stroke="#0ea5e9" stroke-width="6" stroke-linecap="round" stroke-linejoin="round"><g class="f"><g class="eyes"><ellipse class="eye" cx="390" cy="218" rx="49" ry="120"/><ellipse class="eye" cx="697" cy="213" rx="49" ry="120"/></g><path class="mouth" d="M421 402 L423 488 Q430 505 447 492 Q492 452 522 442 Q560 432 582 442 L628 520 Q640 530 647 514 Q655 470 672 432 Q690 406 718 392"/><path class="open" d="M481 472 L474 602 Q472 618 486 606 C520 560 560 508 598 505 Q622 505 630 522"/></g></svg>
+<div id="log"></div>
+<form id="f"><input id="t" placeholder="Type a message…" autocomplete="off"><button>Send</button></form>
+<small>Type “relick” for a new chat (old ones are saved in Settings) or “username NewName” to rename (once every 48 hours).</small>
+<div id="panel" hidden><div class="box">
+<h3>Settings</h3>
+<label>Account</label><select id="acc"></select>
+<button id="addacc" type="button">+ New account</button>
+<p id="note"></p>
+<label>Saved chats</label><div id="chats" style="display:flex;flex-direction:column;gap:6px"></div>
+<button id="newc" type="button">+ New chat</button>
+<button id="close" class="g" type="button">Close</button>
+</div></div>
+<script>
+const SYS = "Short conversational replies only. When asked to draw or make an image, say one short sentence, then give one complete SVG starting with <svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 200 200'> (no scripts, no external links) and say nothing else about the code.", MAX = 9, WAIT = 48 * 36e5;
+const log = document.getElementById("log"), inp = document.getElementById("t"), panel = document.getElementById("panel");
+let db = { accounts: {}, active: null }, hist = [], muted = false, busy = false, sample = null, needName = false;
+const box = document.getElementById("face"), grp = box.querySelector(".f"), mo = box.querySelector(".open");
+let ft = null, cur = null, gotB = false, fb = null, lq = [];
+const rnd = (a, b) => a + Math.random() * (b - a);
+const V = { a: [1.15, 1], e: [1.25, .55], i: [1.35, .4], o: [.85, .95], u: [.6, .8], y: [1.2, .4], w: [.6, .7], m: [1, .06], b: [1, .06], p: [1, .06], f: [1.15, .2], v: [1.15, .2] }, D = [1.05, .3];
+function setMouth(v) {
+  const s = v[1], k = y => (472 + (y - 472) * s).toFixed(0);
+  mo.setAttribute("d", "M481 472 L474 " + k(602) + " Q472 " + k(618) + " 486 " + k(606) + " C520 " + k(560) + " 560 " + k(508) + " 598 " + k(505) + " Q622 " + k(505) + " 630 522");
+  mo.style.opacity = s < .15 ? 0 : 1;
+}
+function flap() { ft = setInterval(() => setMouth([rnd(.7, 1.3), rnd(.1, 1)]), 120); }
+function lipWord(w) {
+  lq.forEach(clearTimeout); lq = [];
+  const ls = w.toLowerCase().replace(/[^a-z]/g, "");
+  if (!ls) return setMouth(V.m);
+  ls.split("").forEach((ch, i) => lq.push(setTimeout(() => setMouth(V[ch] || D), i * 70)));
+  lq.push(setTimeout(() => setMouth(V.m), ls.length * 70));
+}
+function talk(on) {
+  clearInterval(ft); clearTimeout(fb); lq.forEach(clearTimeout); lq = [];
+  box.classList.toggle("talk", !!on); setMouth(V.m);
+  if (on) grp.style.transform = "";
+}
+function blink() { box.classList.add("blink"); setTimeout(() => box.classList.remove("blink"), 130); }
+(function loop() { setTimeout(() => { blink(); if (Math.random() < .25) setTimeout(blink, 260); loop(); }, rnd(2000, 5000)); })();
+(function look() { setTimeout(() => { if (Date.now() - lastMove > 4000) { grp.style.transform = box.classList.contains("talk") ? "" : "translate(" + rnd(-14, 14).toFixed(0) + "px," + rnd(-8, 8).toFixed(0) + "px)"; eyes.style.transform = ""; } look(); }, rnd(1800, 4200)); })();
+box.addEventListener("click", blink);
+const eyes = box.querySelector(".eyes");
+let lastMove = 0;
+document.addEventListener("pointermove", e => {
+  const r = box.getBoundingClientRect(), c = (v, m) => Math.max(-1, Math.min(1, v / 220)) * m;
+  const x = c(e.clientX - (r.left + r.width / 2), 26), y = c(e.clientY - (r.top + r.height / 2), 22);
+  eyes.style.transform = "translate(" + x.toFixed(1) + "px," + y.toFixed(1) + "px)";
+  grp.style.transform = box.classList.contains("talk") ? "" : "translate(" + (x / 4).toFixed(0) + "px," + (y / 4).toFixed(0) + "px)";
+  lastMove = Date.now();
+});
+
+function migrate() {
+  const d = { accounts: {}, active: null };
+  try {
+    const u = JSON.parse(localStorage.getItem("specto_user"));
+    if (!u || !u.name) return d;
+    const chats = [], mk = (id, msgs) => ({ id, title: String(msgs[0].content).slice(0, 30), msgs });
+    const cur = JSON.parse(localStorage.getItem("specto_memory"));
+    if (Array.isArray(cur) && cur.length) chats.push(mk(Date.now(), cur));
+    Object.keys(localStorage).filter(k => /^specto_\d+$/.test(k)).sort().reverse().forEach(k => {
+      try { const o = JSON.parse(localStorage.getItem(k)); if (Array.isArray(o) && o.length) chats.push(mk(+k.slice(7), o)); } catch (e) {}
+    });
+    d.accounts[u.name] = { changedAt: u.changedAt || Date.now(), chats, current: chats.length ? chats[0].id : null };
+    d.active = u.name;
+  } catch (e) {}
+  return d;
+}
+function load() { try { const d = JSON.parse(localStorage.getItem("specto_v2")); if (d && d.accounts) return d; } catch (e) {} return migrate(); }
+function save() { try { localStorage.setItem("specto_v2", JSON.stringify(db)); } catch (e) {} }
+function acc() { return db.accounts[db.active]; }
+function chat() { const a = acc(); return a && a.chats.find(c => c.id === a.current); }
+function newChat() { const a = acc(), c = { id: Date.now(), title: "New chat", msgs: [] }; a.chats.unshift(c); a.current = c.id; hist = c.msgs; save(); }
+function useChat() { if (!chat()) newChat(); hist = chat().msgs; }
+function validName(n) { return /^[\p{L}\p{N}_ -]{2,20}$/u.test(n) && !/^(relick|exit|username|cancel)$/i.test(n); }
+function taken(n) { return Object.keys(db.accounts).some(k => k.toLowerCase() === n.toLowerCase() && k !== db.active); }
+function left(ms) { const h = Math.ceil(ms / 36e5); return h + (h === 1 ? " hour" : " hours"); }
+
+function plain(t) { return t.replace(/(```[a-z]*\s*)?<svg[\s\S]*?(<\/svg>(\s*```)?|$)/gi, "").trim(); }
+function clean(code) {
+  if (!/xmlns=/i.test(code)) code = code.replace(/<svg/i, '<svg xmlns="http://www.w3.org/2000/svg"');
+  const doc = new DOMParser().parseFromString(code, "image/svg+xml");
+  const svg = doc.documentElement;
+  if (!svg || svg.nodeName.toLowerCase() !== "svg" || doc.querySelector("parsererror")) return null;
+  svg.querySelectorAll("script,foreignObject,iframe,image,use").forEach(n => n.remove());
+  svg.querySelectorAll("*").forEach(n => [...n.attributes].forEach(a => {
+    if (/^on/i.test(a.name) || /javascript:/i.test(a.value) || /href$/i.test(a.name)) n.removeAttribute(a.name);
+  }));
+  if (!svg.getAttribute("viewBox")) { const w = parseFloat(svg.getAttribute("width")), h = parseFloat(svg.getAttribute("height")); if (w && h) svg.setAttribute("viewBox", "0 0 " + w + " " + h); }
+  svg.removeAttribute("width"); svg.removeAttribute("height");
+  svg.style.maxWidth = "100%"; svg.style.height = "auto";
+  return document.importNode(svg, true);
+}
+function fill(el, raw, final) {
+  el.textContent = plain(raw) || (!final && /<svg/i.test(raw) ? "Drawing…" : "");
+  if (!final) return;
+  const m = raw.match(/<svg[\s\S]*?<\/svg>/i);
+  if (m) {
+    const s = clean(m[0]);
+    if (s) { const d = document.createElement("div"); d.className = "art"; d.appendChild(s); el.appendChild(d); }
+    else el.textContent = el.textContent || "Sorry, that drawing didn’t work. Try again?";
+  }
+  log.scrollTop = log.scrollHeight;
+}
+function say(t) {
+  if (muted || !window.speechSynthesis) return;
+  t = plain(t).replace(/[\p{Extended_Pictographic}\p{Regional_Indicator}\uFE0F\u200D\u20E3]/gu, "").replace(/\s{2,}/g, " ").trim();
+  if (!t) return;
+  const u = new SpeechSynthesisUtterance(t); cur = u;
+  u.onstart = () => { talk(true); gotB = false; fb = setTimeout(() => { if (!gotB && cur === u) flap(); }, 450); };
+  u.onboundary = e => { if (e.name && e.name !== "word") return; gotB = true; clearInterval(ft); lipWord((t.slice(e.charIndex).match(/^\S+/) || [""])[0]); };
+  u.onend = u.onerror = () => { if (cur === u) talk(false); };
+  speechSynthesis.cancel(); speechSynthesis.speak(u);
+}
+function add(role, text) { const d = document.createElement("div"); d.className = "m " + role; d.textContent = text; log.appendChild(d); log.scrollTop = log.scrollHeight; return d; }
+function show() { log.innerHTML = ""; hist.forEach(m => { if (m.role === "user") add("me", m.content); else fill(add("ai", ""), m.content, true); }); }
+function tell(m) { add("ai", m); say(m); }
+function greeting() { const h = new Date().getHours(); return "Good " + (h < 12 ? "morning" : h < 17 ? "afternoon" : "evening") + (db.active ? ", " + db.active : "") + "! What can I help you with?"; }
+
+function renderPanel() {
+  const s = document.getElementById("acc"); s.innerHTML = "";
+  Object.keys(db.accounts).forEach(n => { const o = document.createElement("option"); o.value = o.textContent = n; o.selected = n === db.active; s.appendChild(o); });
+  const w = acc().changedAt + WAIT - Date.now();
+  document.getElementById("note").textContent = w > 0 ? "You can rename this account in " + left(w) + "." : "You can rename this account now: type “username NewName”.";
+  const box = document.getElementById("chats"); box.innerHTML = "";
+  acc().chats.forEach(c => { const b = document.createElement("button"); b.type = "button"; b.className = "ci" + (c.id === acc().current ? " on" : ""); b.textContent = c.title; b.onclick = () => openChat(c.id); box.appendChild(b); });
+}
+function openChat(id) { acc().current = id; hist = chat().msgs; save(); show(); panel.hidden = true; }
+function startNew() { if (hist.length) newChat(); show(); panel.hidden = true; tell("New chat started. Your old chats are saved in Settings. " + greeting()); }
+function switchAcc(n) {
+  if (!db.accounts[n] || n === db.active) return;
+  needName = false; db.active = n; useChat(); save(); show(); panel.hidden = true; tell("Switched to " + n + ".");
+}
+
+async function send(text) {
+  const t = text.trim();
+  if (needName) {
+    add("me", text);
+    if (/^cancel$/i.test(t) && db.active) { needName = false; return tell("Okay, staying on " + db.active + "."); }
+    if (!validName(t)) return tell("Please pick a username with 2-20 letters, numbers, spaces, - or _ (and not a command word).");
+    if (Object.keys(db.accounts).some(k => k.toLowerCase() === t.toLowerCase())) return tell("That username already exists here. Pick another one.");
+    db.accounts[t] = { changedAt: Date.now(), chats: [], current: null }; db.active = t; needName = false;
+    newChat(); show(); return tell("Nice to meet you, " + t + "! What can I help you with?");
+  }
+  const um = t.match(/^\/?username(?:\s+(.+))?$/i);
+  if (um) {
+    add("me", text);
+    const n = (um[1] || "").trim(), a = acc(), wait = a.changedAt + WAIT - Date.now();
+    if (!n) return tell("Your username is " + db.active + ". " + (wait > 0 ? "You can change it in " + left(wait) + "." : "You can change it now: type “username NewName”."));
+    if (wait > 0) return tell("You can only change your username every 48 hours. Try again in " + left(wait) + ".");
+    if (!validName(n)) return tell("Usernames need 2-20 letters, numbers, spaces, - or _.");
+    if (taken(n)) return tell("That username already exists here. Pick another one.");
+    if (n !== db.active) { db.accounts[n] = a; delete db.accounts[db.active]; db.active = n; }
+    a.changedAt = Date.now(); save(); return tell("Done! I’ll call you " + n + " now.");
+  }
+  const c = t.toLowerCase().replace(/^[^a-z]+|[^a-z]+$/g, "");
+  if (c === "exit") { if (window.speechSynthesis) speechSynthesis.cancel(); talk(false); return add("ai", "Goodbye! 👋"); }
+  if (/\brelick\b/i.test(t)) return startNew();
+
+  const EGGS = [
+    [/capital\s+(of\s+)?france|france'?s?\s+capital/i, "Oh oui oui oui, it is Paris! Merci!"],
+    [/\bcows?\b.*\b(say|says|sound)\b|\b(say|says|sound)\b.*\bcows?\b/i, "Oh moo moo moo, I speak that too!"]
+  ];
+  const egg = EGGS.find(e => e[0].test(t));
+  if (egg) {
+    add("me", text);
+    const r = egg[1];
+    hist.push({ role: "user", content: text }, { role: "assistant", content: r });
+    if (hist.length === 2 && chat()) chat().title = text.slice(0, 30);
+    save(); return tell(r);
+  }
+  const mine = hist;
+  add("me", text);
+  mine.push({ role: "user", content: text });
+  if (mine.length === 1 && chat()) chat().title = text.slice(0, 30);
+  const win = mine.slice(-MAX).map((m, i) => i === 0 ? { role: m.role, content: SYS + " The user's name is " + db.active + ".\n\n" + m.content } : m);
+  const out = add("ai", "…");
+  busy = true; box.classList.add("think");
+  try {
+    if (!sample) throw { code: "not_granted" };
+    const r = await sample(win, { cache: false, onText: ({ text }) => fill(out, text, false) });
+    mine.push({ role: "assistant", content: r.text });
+    fill(out, r.text, true); save(); say(r.text);
+  } catch (e) {
+    mine.pop();
+    out.textContent = e && e.code === "not_granted" ? "I need permission to use the AI. Reload and allow it." : "Something went wrong. Please try again.";
+  }
+  busy = false; box.classList.remove("think");
+}
+
+document.getElementById("f").addEventListener("submit", e => {
+  e.preventDefault();
+  const v = inp.value.trim();
+  if (!v || busy) return;
+  inp.value = ""; send(v);
+});
+document.getElementById("mute").addEventListener("click", e => {
+  muted = !muted; if (muted && window.speechSynthesis) speechSynthesis.cancel(); if (muted) talk(false);
+  e.target.textContent = muted ? "🔇" : "🔊";
+});
+document.getElementById("gear").addEventListener("click", () => { if (!db.active) return; renderPanel(); panel.hidden = false; });
+document.getElementById("close").addEventListener("click", () => { panel.hidden = true; });
+panel.addEventListener("click", e => { if (e.target === panel) panel.hidden = true; });
+document.getElementById("acc").addEventListener("change", e => switchAcc(e.target.value));
+document.getElementById("newc").addEventListener("click", startNew);
+document.getElementById("addacc").addEventListener("click", () => {
+  panel.hidden = true; needName = true;
+  tell("What username do you want for the new account? (Type “cancel” to go back.)");
+});
+
+db = load();
+let first;
+if (db.active) { useChat(); show(); first = hist.length ? "Welcome back, " + db.active + "!" : greeting(); }
+else { needName = true; first = "Hi! Before we start, what should I call you? Pick a username."; }
+tell(first);
+try { if (window.claude) claude.use("sample").then(s => { sample = s; }).catch(() => {}); } catch (e) {}
+</script>
+</body>
+</html>
